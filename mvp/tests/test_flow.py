@@ -4,7 +4,7 @@ import os
 import sqlite3
 import tempfile
 import unittest
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 from unittest.mock import patch
 
@@ -16,6 +16,7 @@ from mvp.pipeline import Pipeline
 
 
 FIXED_INPUT = "今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。"
+SHANGHAI_TZ = timezone(timedelta(hours=8))
 
 
 class FlowTest(unittest.TestCase):
@@ -121,7 +122,7 @@ class FlowTest(unittest.TestCase):
 
     def test_tc_005_task_query_is_user_scoped(self) -> None:
         self._create_fixed_turn()
-        today = date.today().isoformat()
+        today = datetime.now(SHANGHAI_TZ).date().isoformat()
         self.assertEqual(
             len(self.pipeline.tasks(user_id="U-DEMO-001", date=today)),
             2,
@@ -171,7 +172,7 @@ class FlowTest(unittest.TestCase):
         self.assertEqual(
             len(
                 reopened.tasks(
-                    user_id="U-DEMO-001", date=date.today().isoformat()
+                    user_id="U-DEMO-001", date=datetime.now(SHANGHAI_TZ).date().isoformat()
                 )
             ),
             2,

@@ -2,18 +2,16 @@ from __future__ import annotations
 
 import json
 import re
-from datetime import date
+from datetime import timedelta
 from typing import Protocol
 
 from .llm_client import OpenCodeGoClient, build_client_or_none
-
-
-ALLOWED_KINDS = {"task", "task_progress", "daily_task"}
-ALLOWED_STATUSES = {
-    "task": {"pending", "in_progress", "done", "cancelled", "revoked"},
-    "daily_task": {"pending", "done", "cancelled", "revoked"},
-    "task_progress": {"active", "revoked"},
-}
+from .task_fields import (
+    business_today,
+    validate_task_date,
+    validate_task_state,
+    validate_task_timestamp,
+)
 
 
 class Parser(Protocol):
@@ -25,36 +23,53 @@ class MockParser:
     """Deterministic local equivalent of the C parser output contract."""
 
     def parse(self, content: str, session_id: str | None = None) -> dict:
-        today = date.today().isoformat()
+        today = business_today()
+        offset = {"前天": -2, "昨天": -1, "今天": 0}
+        explicit = re.fullmatch(
+            r"(?:新增)?(?:待办|任务)[：:]\s*(?P<task>\S[^\n]*)"
+            r"|(?:补记)?(?:(?P<day>昨天|今天|前天)的?)?进展[：:]\s*(?P<progress>\S[^\n]*)",
+            content.strip(),
+        )
+        if explicit:
+            task = explicit.group("task")
+            details = (task or explicit.group("progress")).strip()
+            day = explicit.group("day")
+            occurred_on = (today + timedelta(days=offset[day])).isoformat() if day else None
+            record = {
+                "kind": "task" if task else "task_progress",
+                "title": task,
+                "content": details,
+                "status": "pending" if task else "active",
+                "occurred_on": occurred_on,
+                "due_at": None,
+                "confidence": 1.0,
+                "evidence": explicit[0],
+                "payload": {},
+            }
+            return {"records": [record], "clarification": None}
+
         records: list[dict] = []
-        if "背完单词" in content:
-            records.append(
-                {
-                    "kind": "daily_task",
-                    "title": "背单词",
-                    "content": "今天背完单词了",
-                    "status": "done",
-                    "occurred_on": today,
-                    "due_at": None,
-                    "confidence": 0.98,
-                    "evidence": "今天背完单词了",
-                    "payload": {},
-                }
+        for clause in re.split(r"[，,。；;！!？?\n]", content):
+            clause = clause.strip()
+            demo = re.fullmatch(
+                r"(前天|昨天|今天)?\s*(背完单词了?|论文开头(?:也|已经|已)?改(?:完|好)?了)",
+                clause,
             )
-        if "论文开头" in content:
-            records.append(
-                {
-                    "kind": "task_progress",
-                    "title": "毕业论文",
-                    "content": "论文开头已经修改",
-                    "status": "active",
-                    "occurred_on": today,
-                    "due_at": None,
-                    "confidence": 0.94,
-                    "evidence": "论文开头也改了",
-                    "payload": {},
-                }
-            )
+            if not demo:
+                continue
+            day, fact = demo.groups()
+            daily = fact.startswith("背完单词")
+            records.append({
+                "kind": "daily_task" if daily else "task_progress",
+                "title": "背单词" if daily else "毕业论文",
+                "content": clause if daily else "论文开头已经修改",
+                "status": "done" if daily else "active",
+                "occurred_on": (today + timedelta(days=offset.get(day, 0))).isoformat(),
+                "due_at": None,
+                "confidence": 0.98 if daily else 0.94,
+                "evidence": clause,
+                "payload": {},
+            })
         clarification = None
         if not records:
             clarification = "我没判断出这句要记成任务还是进展，你是想记录哪一件？"
@@ -69,7 +84,7 @@ class OpenCodeGoParser:
         self.version = f"{self.client.primary_model}:spec-v1.0"
 
     def parse(self, content: str, session_id: str | None = None) -> dict:
-        today = date.today().isoformat()
+        today = business_today().isoformat()
         prompt = f"""
 # 模块身份
 你是 MVP 的 C 解析与数据服务中的 LLM 解析器。你只负责把用户原话解析成
@@ -116,6 +131,7 @@ records 中每条只能包含以下字段：
 5. 一句话可以生成多条 records。
 6. 如果无法判断是否要形成记录，records 为空并给出 clarification。
 7. 只输出合法 JSON，不要 Markdown、代码围栏、解释或前后缀。
+8. 明确补记昨天等相对日期时，以当前日期为基准计算 occurred_on。只有日期、没有明确时刻的截止信息不编造时刻。
 
 # 示例
 输入：今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。
@@ -191,6 +207,8 @@ def validate_parse_result(result: dict) -> dict:
         raise ValueError("records must be a list")
     if clarification is not None and not isinstance(clarification, str):
         raise ValueError("clarification must be null or a string")
+    if not records and (clarification is None or not clarification.strip()):
+        raise ValueError("解析结果没有事项或澄清内容")
     allowed_record_keys = {
         "kind",
         "title",
@@ -208,24 +226,21 @@ def validate_parse_result(result: dict) -> dict:
         if not set(item).issubset(allowed_record_keys):
             raise ValueError("record contains unsupported fields")
         kind = item.get("kind")
-        if kind not in ALLOWED_KINDS:
-            raise ValueError(f"unsupported kind: {kind}")
         status = item.get("status")
-        if status not in ALLOWED_STATUSES[kind]:
-            raise ValueError(f"invalid status {status!r} for kind {kind!r}")
-        if not str(item.get("content", "")).strip():
+        validate_task_state(kind, status)
+        content = item.get("content")
+        if not isinstance(content, str) or not content.strip():
             raise ValueError("record content is required")
-        if not str(item.get("evidence", "")).strip():
+        evidence = item.get("evidence")
+        if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("record evidence is required")
+        if item.get("title") is not None and not isinstance(item["title"], str):
+            raise ValueError("title must be a string or null")
         confidence = item.get("confidence")
-        if not isinstance(confidence, (int, float)) or not 0 <= confidence <= 1:
+        if type(confidence) not in (int, float) or not 0 <= confidence <= 1:
             raise ValueError("confidence must be a number between 0 and 1")
-        if item.get("occurred_on") is not None and not re.fullmatch(
-            r"\d{4}-\d{2}-\d{2}", str(item["occurred_on"])
-        ):
-            raise ValueError("occurred_on must be YYYY-MM-DD or null")
-        if item.get("due_at") is not None and not isinstance(item["due_at"], str):
-            raise ValueError("due_at must be a string or null")
+        validate_task_date(item.get("occurred_on"))
+        validate_task_timestamp("due_at", item.get("due_at"))
         if not isinstance(item.get("payload", {}), dict):
             raise ValueError("payload must be an object")
     return {"records": records, "clarification": clarification}

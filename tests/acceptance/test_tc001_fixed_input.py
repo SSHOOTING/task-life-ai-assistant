@@ -4,7 +4,7 @@ import json
 import sqlite3
 import tempfile
 import unittest
-from datetime import date
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from mvp.db import Database
@@ -15,6 +15,7 @@ from mvp.pipeline import Pipeline
 USER_ID = "U-DEMO-001"
 SOURCE = "h5"
 SOURCE_MESSAGE_ID = "h5-msg-001"
+SHANGHAI_TZ = timezone(timedelta(hours=8))
 FIXED_INPUT = "今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。"
 EXPECTED_RECEIPT = (
     "已记下：每日任务：背单词；任务进展：毕业论文。原话已按原文保存。"
@@ -55,16 +56,17 @@ class TC001FixedInputAcceptanceTest(unittest.TestCase):
         self.assertEqual(len(tasks), 2)
         tasks_by_kind = {task["kind"]: task for task in tasks}
         self.assertEqual(set(tasks_by_kind), {"daily_task", "task_progress"})
+        today = datetime.now(SHANGHAI_TZ).date().isoformat()
 
         daily_task = tasks_by_kind["daily_task"]
         self.assertEqual(daily_task["title"], "背单词")
         self.assertEqual(daily_task["status"], "done")
-        self.assertEqual(daily_task["occurred_on"], date.today().isoformat())
+        self.assertEqual(daily_task["occurred_on"], today)
 
         progress = tasks_by_kind["task_progress"]
         self.assertEqual(progress["title"], "毕业论文")
         self.assertEqual(progress["status"], "active")
-        self.assertEqual(progress["occurred_on"], date.today().isoformat())
+        self.assertEqual(progress["occurred_on"], today)
 
         event_id = data["event_id"]
         self.assertTrue(event_id)

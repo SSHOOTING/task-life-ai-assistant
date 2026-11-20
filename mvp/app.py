@@ -189,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                     target_record_id=str(body["target_record_id"]),
                     content=str(body.get("content") or "用户纠正"),
-                    changes=body.get("changes") or {},
+                    changes=body["changes"],
                     request_id=body.get("request_id"),
                 )
                 self._json(200, payload)
@@ -221,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                 source_message_id=str(body.get("source_message_id") or uuid4()),
                 target_record_id=match.group(1),
                 content=str(body.get("content") or "用户撤销"),
-                changes=body.get("changes") or {"status": "revoked"},
+                changes=body.get("changes", {"status": "revoked"}),
             )
             self._json(200, payload)
         except Exception as exc:

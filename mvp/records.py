@@ -5,6 +5,13 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .task_fields import (
+    business_today,
+    validate_task_date,
+    validate_task_state,
+    validate_task_timestamp,
+)
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(
@@ -66,7 +73,7 @@ def insert_tasks(
 def list_tasks(
     conn: sqlite3.Connection, *, user_id: str, date: str | None = None
 ) -> list[dict]:
-    date = date or datetime.now(timezone.utc).date().isoformat()
+    date = date or business_today().isoformat()
     rows = conn.execute(
         """
         SELECT record_id, user_id, source_event_id, kind, title, content,
@@ -74,7 +81,7 @@ def list_tasks(
                created_at, updated_at
         FROM tasks
         WHERE user_id = ?
-          AND COALESCE(occurred_on, substr(created_at, 1, 10)) = ?
+          AND COALESCE(occurred_on, date(created_at, '+8 hours')) = ?
         ORDER BY created_at ASC
         """,
         (user_id, date),
@@ -102,7 +109,8 @@ def update_task(
     current = get_task(conn, record_id=record_id, user_id=user_id)
     if not current:
         raise LookupError("task not found")
-    allowed = {
+    fields = {
+        "kind",
         "title",
         "content",
         "status",
@@ -110,14 +118,39 @@ def update_task(
         "due_at",
         "revoked_at",
     }
-    values = {key: value for key, value in changes.items() if key in allowed}
-    if not values:
-        return current
+    if not isinstance(changes, dict) or not changes or not changes.keys() <= fields:
+        raise ValueError("changes 须包含至少一个可修改的事项字段")
+
+    values = dict(changes)
+    title = values.get("title")
+    if title is not None and not isinstance(title, str):
+        raise ValueError("标题须为字符串或 null")
+    if "content" in values:
+        content = values["content"]
+        if not isinstance(content, str) or not content.strip():
+            raise ValueError("事项内容不能为空")
+    validate_task_date(values.get("occurred_on"))
+    validate_task_timestamp("due_at", values.get("due_at"))
+    validate_task_timestamp("revoked_at", values.get("revoked_at"))
+
+    next_status = values.get("status", current["status"])
+    if "kind" in values or "status" in values:
+        validate_task_state(values.get("kind", current["kind"]), next_status)
+    if "status" in values or "revoked_at" in values:
+        if next_status == "revoked":
+            values["revoked_at"] = (
+                values.get("revoked_at") or current["revoked_at"] or utc_now()
+            )
+        elif values.get("revoked_at") is not None:
+            raise ValueError("只有已撤销事项可设置撤销时间")
+        else:
+            values["revoked_at"] = None
+
     values["updated_at"] = utc_now()
     assignments = ", ".join(f"{key} = ?" for key in values)
     conn.execute(
-        f"UPDATE tasks SET {assignments} WHERE record_id = ?",
-        (*values.values(), record_id),
+        f"UPDATE tasks SET {assignments} WHERE record_id = ? AND user_id = ?",
+        (*values.values(), record_id, user_id),
     )
     return get_task(conn, record_id=record_id, user_id=user_id) or current
 
@@ -139,9 +172,9 @@ def get_event(
         SELECT record_id, user_id, source_event_id, kind, title, content,
                status, occurred_on, due_at, payload_json, revoked_at,
                created_at, updated_at
-        FROM tasks WHERE source_event_id = ? ORDER BY created_at ASC
+        FROM tasks WHERE source_event_id = ? AND user_id = ? ORDER BY created_at ASC
         """,
-        (event_id,),
+        (event_id, event["user_id"]),
     ).fetchall()
     event["tasks"] = [dict(task) for task in tasks]
     return event

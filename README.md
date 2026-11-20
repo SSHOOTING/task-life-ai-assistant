@@ -36,7 +36,7 @@ Expected result: one raw event and two task records. The life reflection remains
 | Baseline tests | 18 tests pass with `LLM_MODE=mock` |
 | WeChat callback | Local mock only; no real account, public HTTPS callback, or customer-service delivery |
 | LLM | OpenCode-compatible parser plus coach; Mock mode is the deterministic default |
-| Acceptance cases | TC-001 passes; TC-002 to TC-014 retain explicit skip reasons |
+| Acceptance cases | Task management has local HTTP acceptance coverage. See the [case matrix](docs/acceptance-cases.md) for per-case status |
 | Deployment | Blue PC scripts and GitHub Actions workflow are present; host details and credentials stay outside Git |
 | A/B/C service split | Logical responsibility split only; current runtime is one process |
 
@@ -89,7 +89,7 @@ python -m unittest discover -s tests/acceptance -v
 Expected:
 
 - MVP tests: 18 passing.
-- Acceptance suite: 1 passing and 13 explicitly skipped until the lead clarifies scope and the remaining interfaces exist.
+- Acceptance suite: fixed demo and task-management HTTP tests pass. Remaining cases report explicit skip reasons.
 
 ## Deployment
 
