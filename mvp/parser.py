@@ -131,7 +131,9 @@ records 中每条只能包含以下字段：
 5. 一句话可以生成多条 records。
 6. 如果无法判断是否要形成记录，records 为空并给出 clarification。
 7. 只输出合法 JSON，不要 Markdown、代码围栏、解释或前后缀。
-8. 明确补记昨天等相对日期时，以当前日期为基准计算 occurred_on。只有日期、没有明确时刻的截止信息不编造时刻。
+8. 明确补记昨天等相对日期时，以当前日期为基准计算 occurred_on。截止时间只明确到日期时，用 payload.due_on（YYYY-MM-DD），due_at 留空。
+9. 对同一输入中的项目、步骤或进展，仅在原话明确说明关系时建立关联。用 payload.item_ref 为新条目指定本次输入内的临时编号；子事项或进展用 parent_ref，依赖用 depends_on_refs（临时编号数组）。可以先引用后定义。不要生成已有事项的编号，也不要把对旧事项的交接、撤销、返工或改期解析成新任务。需要确认时用 clarification。
+10. 本人执行的事项省略 assignee；明确是他人交付并影响用户行动时，在 payload.assignee 保留执行人，用 follow_up_by 单独保留明确的跟进人，用 source_person 保留提出人。原话给出条件时用 trigger_condition，录入不代替用户确认条件。明确暂缓用 paused；新期限未定用 deadline_pending；已确认的下次处理时刻、计划起止时刻分别用 next_action_at、planned_start_at、planned_end_at（RFC3339）。不要推断用户未给出的角色、条件或时间。
 
 # 示例
 输入：今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。

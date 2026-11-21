@@ -110,7 +110,21 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path in {"/api/v1/tasks", "/api/today"}:
             date = (query.get("date") or [None])[0]
-            tasks = self.pipeline.tasks(user_id=user_id, date=date)
+            project_id = (query.get("project_id") or [None])[0]
+            record_id = (query.get("record_id") or [None])[0]
+            try:
+                if parsed.path == "/api/v1/tasks" and (project_id or record_id):
+                    data = self.pipeline.task_details(
+                        user_id=user_id, project_id=project_id, record_id=record_id, date=date,
+                    )
+                else:
+                    data = {"tasks": self.pipeline.tasks(user_id=user_id, date=date)}
+            except ValueError as exc:
+                self._json(400, {"code": "VALIDATION_ERROR", "message": str(exc)})
+                return
+            except LookupError as exc:
+                self._json(404, {"code": "NOT_FOUND", "message": str(exc)})
+                return
             self._json(
                 200,
                 {
@@ -120,7 +134,7 @@ class Handler(BaseHTTPRequestHandler):
                     "timestamp": __import__("datetime").datetime.now(
                         __import__("datetime").timezone.utc
                     ).isoformat(),
-                    "data": {"tasks": tasks},
+                    "data": data,
                 },
             )
             return

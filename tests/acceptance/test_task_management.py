@@ -14,7 +14,7 @@ from urllib.parse import urlencode
 
 from mvp.app import Handler
 from mvp.db import Database
-from mvp.parser import MockParser
+from mvp.parser import MockParser, OpenCodeGoParser
 from mvp.pipeline import Pipeline
 
 
@@ -75,6 +75,171 @@ class TaskManagementAcceptanceTest(unittest.TestCase):
             events = conn.execute("SELECT COUNT(*) FROM raw_events").fetchone()[0]
             tasks = conn.execute("SELECT COUNT(*) FROM tasks").fetchone()[0]
         return events, tasks
+
+    def planning_turn(self, specifications, *, key="plan", user=USER):
+        records = []
+        for title, kind, payload in specifications:
+            records.append({
+                "kind": kind, "title": title, "content": title,
+                "status": "pending" if kind == "task" else "active",
+                "confidence": 0.99, "evidence": title, "payload": payload,
+            })
+
+        class FixedModel:
+            primary_model = "test-model"
+            models = (primary_model,)
+
+            def complete(self, messages, **options):
+                return {
+                    "content": json.dumps({"records": records, "clarification": None}),
+                    "finish_reason": "stop",
+                }
+
+        self.server.RequestHandlerClass.pipeline.parser = OpenCodeGoParser(FixedModel())
+        return self.turn(key, "，".join(record["evidence"] for record in records), user)
+
+    def details(self, user=USER, **selector):
+        return self.request("GET", f"/api/v1/tasks?{urlencode({'user_id': user, **selector})}")
+
+    def test_meeting_children_handoff_and_rework_keep_stable_ids(self):
+        status, result = self.planning_turn([
+            ("发最终名单", "task", {"parent_ref": "meeting", "depends_on_refs": ["draft"]}),
+            ("名单初版", "task", {"item_ref": "draft", "parent_ref": "meeting",
+                              "assignee": "小李", "follow_up_by": "本人", "due_on": "2026-11-25"}),
+            ("订盒饭", "task", {"parent_ref": "meeting", "assignee": "小周",
+                            "trigger_condition": "人数确定"}),
+            ("学术会议", "task", {"item_ref": "meeting"}),
+        ])
+        self.assertEqual((status, result["code"]), (200, "OK"))
+        ids = {row["title"]: row["record_id"] for row in result["data"]["tasks"]}
+        _, replay = self.turn("plan", "同一消息重试")
+        self.assertTrue(replay["data"]["duplicate"])
+        self.assertEqual(replay["data"]["tasks"], result["data"]["tasks"])
+        root, draft, final = (ids[title] for title in ("学术会议", "名单初版", "发最终名单"))
+        status, data = self.details(project_id=root)
+        self.assertEqual(status, 200)
+        rows = {row["title"]: row for row in data["data"]["tasks"]}
+        self.assertEqual({row["record_id"] for row in rows.values()}, set(ids.values()))
+        self.assertEqual(rows["名单初版"]["payload"]["parent_record_id"], root)
+        self.assertNotIn("parent_ref", rows["名单初版"]["payload"])
+        self.assertEqual(rows["发最终名单"]["blocked_by"], [draft])
+        self.assertTrue(rows["订盒饭"]["waiting_for_condition"])
+        _, daily = self.tasks(datetime.now(BUSINESS_TZ).date().isoformat())
+        self.assertEqual({row["record_id"] for row in daily["data"]["tasks"]}, {root, final})
+
+        self.assertEqual(self.correct(draft, {"payload": {"assignee": "小王"}})[0], 200)
+        self.assertEqual(self.correct(draft, {"status": "done"}, key="submit-draft")[0], 200)
+        _, ready = self.details(record_id=final)
+        self.assertEqual(ready["data"]["tasks"][0]["blocked_by"], [])
+        rework = {"status": "in_progress", "content": "缺两位，补齐名单后重新提交",
+                  "due_at": "2026-11-26T10:00:00+08:00"}
+        self.assertEqual(self.correct(draft, rework, key="rework")[0], 200)
+        self.assertTrue(self.correct(draft, rework, key="rework")[1]["data"]["duplicate"])
+        _, detail = self.details(record_id=draft)
+        task, = detail["data"]["tasks"]
+        self.assertEqual((task["record_id"], task["status"], task["due_at"]),
+                         (draft, "in_progress", rework["due_at"]))
+        self.assertEqual(task["payload"]["assignee"], "小王")
+        self.assertNotIn("due_on", task["payload"])
+        handoff, submission, rework_event = detail["data"]["history"]
+        self.assertEqual(json.loads(handoff["changes"]["before"]["payload_json"])["assignee"], "小李")
+        self.assertEqual(submission["changes"]["after"]["status"], "done")
+        self.assertEqual(rework_event["changes"]["before"]["status"], "done")
+        _, ready = self.details(record_id=final)
+        self.assertEqual(ready["data"]["tasks"][0]["blocked_by"], [draft])
+        _, project = self.details(record_id=root)
+        self.assertEqual(project["data"]["tasks"][0]["status"], "pending")
+        self.assertEqual(self.counts(), (4, 4))
+
+    def test_condition_and_pending_deadline_require_explicit_changes(self):
+        _, turn = self.planning_turn([
+            ("联系出版社", "task", {"trigger_condition": "通过初审", "due_on": "2026-11-25"}),
+        ])
+        record = turn["data"]["tasks"][0]["record_id"]
+        change = {"condition_met": True, "deadline_pending": True, "paused": True,
+                  "next_action_at": "2026-11-26T09:00:00+08:00"}
+        self.assertEqual(self.correct(record, {"payload": change})[0], 200)
+        _, detail = self.details(record_id=record)
+        task, = detail["data"]["tasks"]
+        self.assertFalse(task["waiting_for_condition"])
+        self.assertTrue(task["payload"]["deadline_pending"])
+        self.assertTrue(task["payload"]["paused"])
+        self.assertIsNone(task["due_at"])
+        self.assertNotIn("due_on", task["payload"])
+        previous = json.loads(detail["data"]["history"][0]["changes"]["before"]["payload_json"])
+        self.assertEqual(previous["due_on"], "2026-11-25")
+        self.assertEqual(self.correct(record, {"payload": {"trigger_condition": "终审通过",
+                         "due_on": "2026-12-01", "paused": False}}, key="renew-plan")[0], 200)
+        _, detail = self.details(record_id=record)
+        task, = detail["data"]["tasks"]
+        self.assertTrue(task["waiting_for_condition"])
+        self.assertFalse(task["payload"].get("deadline_pending", False))
+        self.assertEqual(task["payload"]["due_on"], "2026-12-01")
+
+    def test_invalid_relationships_fail_atomically_and_cannot_cross_users(self):
+        _, turn = self.planning_turn([
+            ("项目", "task", {"item_ref": "root"}),
+            ("子事项", "task", {"parent_ref": "root", "depends_on_refs": ["root"]}),
+        ])
+        root, child = [row["record_id"] for row in turn["data"]["tasks"]]
+        for update in ({"parent_record_id": child}, {"depends_on_record_ids": [child]}):
+            self.assertEqual(self.correct(root, {"payload": update})[0], 400)
+        self.assertEqual(self.details(user="other", project_id=root)[0], 404)
+        self.assertEqual(self.details(user="other", record_id=child)[0], 404)
+        _, other_turn = self.planning_turn([("另一人事项", "task", {})], key="outside", user="other")
+        other = other_turn["data"]["tasks"][0]["record_id"]
+        self.assertEqual(self.correct(child, {"payload": {"parent_record_id": other}})[0], 400)
+        self.assertEqual(self.counts(), (2, 3))
+        _, bad = self.planning_turn([
+            ("循环甲", "task", {"item_ref": "a", "depends_on_refs": ["b"]}),
+            ("循环乙", "task", {"item_ref": "b", "depends_on_refs": ["a"]}),
+        ], key="bad-cycle")
+        self.assertEqual(bad["code"], "PARSE_REJECTED")
+        self.assertEqual(self.counts(), (3, 3))
+
+    def test_progress_links_to_parent_without_finishing_it(self):
+        _, turn = self.planning_turn([
+            ("毕业论文", "task", {"item_ref": "paper"}),
+            ("完成开头初稿", "task_progress", {"parent_ref": "paper"}),
+        ])
+        records = turn["data"]["tasks"]
+        root, progress = [row["record_id"] for row in records]
+        _, group = self.details(project_id=root)
+        rows = {row["record_id"]: row for row in group["data"]["tasks"]}
+        self.assertEqual(rows[root]["status"], "pending")
+        self.assertEqual(rows[progress]["payload"]["parent_record_id"], root)
+        self.assertEqual(rows[progress]["source_event_id"], rows[root]["source_event_id"])
+
+    def test_racing_corrections_cannot_create_a_dependency_cycle(self):
+        _, turn = self.planning_turn([("事项甲", "task", {}), ("事项乙", "task", {})])
+        first, second = [row["record_id"] for row in turn["data"]["tasks"]]
+        barrier = Barrier(2, timeout=10)
+
+        def link(pair):
+            target, prerequisite = pair
+            barrier.wait()
+            change = {"payload": {"depends_on_record_ids": [prerequisite]}}
+            return self.correct(target, change, key=target)[0]
+
+        with ThreadPoolExecutor(max_workers=2) as executor:
+            statuses = list(executor.map(link, [(first, second), (second, first)]))
+        self.assertEqual(sorted(statuses), [200, 400])
+        self.assertEqual(self.counts(), (2, 2))
+
+    def test_schedule_keeps_deadline_and_execution_window_separate(self):
+        _, result = self.planning_turn([("发申请材料", "task", {"due_on": "2026-11-27"})])
+        record = result["data"]["tasks"][0]["record_id"]
+        interval = {"planned_start_at": "2026-11-26T14:00:00+08:00",
+                    "planned_end_at": "2026-11-26T07:00:00Z"}
+        self.assertEqual(self.correct(record, {"payload": interval})[0], 200)
+        _, detail = self.details(record_id=record)
+        task, = detail["data"]["tasks"]
+        self.assertEqual(task["payload"]["due_on"], "2026-11-27")
+        self.assertIsNone(task["due_at"])
+        self.assertEqual({key: task["payload"][key] for key in interval}, interval)
+        earlier = {"payload": {"planned_end_at": "2026-11-26T05:00:00Z"}}
+        self.assertEqual(self.correct(record, earlier, key="invalid-interval")[0], 400)
+        self.assertEqual(self.counts(), (2, 1))
 
     def test_explicit_named_task_and_relative_progress(self):
         status, turn = self.turn(content="待办：准备开题材料")

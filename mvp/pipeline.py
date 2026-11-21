@@ -7,7 +7,7 @@ from .channel import append_event, list_failed_events, update_event
 from .coach import CoachAgent
 from .db import Database
 from .parser import Parser, validate_parse_result
-from .records import get_event, get_task, insert_tasks, list_tasks, update_task
+from .records import get_event, get_task, insert_tasks, list_tasks, task_details, update_task
 from .response import compose_receipt
 
 
@@ -96,6 +96,7 @@ class Pipeline:
             )
             parse_result_json = json.dumps(parsed, ensure_ascii=False)
             with self.db.session() as conn:
+                conn.execute("BEGIN IMMEDIATE")
                 tasks = insert_tasks(
                     conn,
                     user_id=user_id,
@@ -269,6 +270,13 @@ class Pipeline:
     def tasks(self, *, user_id: str, date: str | None = None) -> list[dict]:
         with self.db.session() as conn:
             return list_tasks(conn, user_id=user_id, date=date)
+
+    def task_details(
+        self, *, user_id: str, record_id: str | None, project_id: str | None, date: str | None,
+    ) -> dict:
+        with self.db.session() as conn:
+            conn.execute("BEGIN")
+            return task_details(conn, user_id=user_id, record_id=record_id, project_id=project_id, day=date)
 
     def failed_events(self, *, user_id: str) -> list[dict]:
         with self.db.session() as conn:

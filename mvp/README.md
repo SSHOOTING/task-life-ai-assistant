@@ -28,6 +28,11 @@ as `target_record_id`, for example `changes: {"status": "done"}` for a task or
 stores the changed fields before and after the update and points to the source
 utterance. Dates are grouped by Asia/Shanghai; event timestamps use UTC.
 
+Use the [task-management integration examples](../contracts/task-management.md)
+for project trees, dependencies, handoff, rework, and history. The demo page still
+uses the basic daily list. Project details and the correction history are available
+from the existing task API using the optional `project_id` or `record_id` selector.
+
 ## Local WeChat mock
 
 Set a local-only random verification token before starting the service:

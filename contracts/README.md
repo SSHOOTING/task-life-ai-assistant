@@ -18,3 +18,5 @@ Change the shared contract before changing an implementation. A contract PR must
 
 The machine-readable OpenAPI file is `openapi.yaml`. JSON examples in the specification remain the authoritative business examples until the first generated contract tests are added.
 
+[事项管理联调约定](task-management.md) describes the additive fields used for task planning and history. Existing routes, message envelopes, statuses and tables are retained.
+
