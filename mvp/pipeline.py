@@ -6,8 +6,8 @@ from uuid import uuid4
 from .channel import append_event, list_failed_events, update_event
 from .coach import CoachAgent
 from .db import Database
-from .parser import Parser, validate_parse_result
-from .records import get_event, get_task, insert_tasks, list_tasks, task_details, update_task
+from .parser import Parser
+from .records import get_event, get_task, insert_tasks, list_tasks, update_task
 from .response import compose_receipt
 
 
@@ -65,8 +65,6 @@ class Pipeline:
                 parse_status="received",
             )
             if duplicate:
-                if event["event_type"] != "utterance":
-                    raise ValueError("消息编号已用于其他操作")
                 existing = get_event(
                     conn, event_id=event["event_id"], user_id=user_id
                 )
@@ -90,13 +88,9 @@ class Pipeline:
                 }
                 return _envelope(request_id, data)
 
-        try:
-            parsed = validate_parse_result(
-                self.parser.parse(content, session_id=user_id)
-            )
-            parse_result_json = json.dumps(parsed, ensure_ascii=False)
-            with self.db.session() as conn:
-                conn.execute("BEGIN IMMEDIATE")
+        with self.db.session() as conn:
+            try:
+                parsed = self.parser.parse(content, session_id=user_id)
                 tasks = insert_tasks(
                     conn,
                     user_id=user_id,
@@ -107,25 +101,25 @@ class Pipeline:
                     conn,
                     event_id=event["event_id"],
                     parse_status="parsed",
-                    parse_result_json=parse_result_json,
+                    parse_result_json=json.dumps(parsed, ensure_ascii=False),
                 )
-        except Exception as exc:
-            clarification = "我没判断出这句要记成任务还是进展，你是想记录哪一件？"
-            payload = _envelope(
-                request_id,
-                {
-                    "status": "clarification_required",
-                    "event_id": event["event_id"],
-                    "reply_text": clarification,
-                    "tasks": [],
-                    "clarification": clarification,
-                    "coach_text": None,
-                    "error": str(exc),
-                },
-                code="PARSE_REJECTED",
-            )
-            # 事项写入已经回滚，另开事务保留原话与失败回执。
-            with self.db.session() as conn:
+            except Exception as exc:
+                clarification = (
+                    "我没判断出这句要记成任务还是进展，你是想记录哪一件？"
+                )
+                payload = _envelope(
+                    request_id,
+                    {
+                        "status": "clarification_required",
+                        "event_id": event["event_id"],
+                        "reply_text": clarification,
+                        "tasks": [],
+                        "clarification": clarification,
+                        "coach_text": None,
+                        "error": str(exc),
+                    },
+                    code="PARSE_REJECTED",
+                )
                 update_event(
                     conn,
                     event_id=event["event_id"],
@@ -135,7 +129,7 @@ class Pipeline:
                     ),
                     response_payload_json=json.dumps(payload, ensure_ascii=False),
                 )
-            return payload
+                return payload
 
         # The coach is deliberately outside the write transaction. It cannot
         # block or roll back a successful record write.
@@ -200,8 +194,6 @@ class Pipeline:
     ) -> dict:
         request_id = request_id or str(uuid4())
         with self.db.session() as conn:
-            # 先获取写锁，让纠正前快照与实际被更新的版本一致。
-            conn.execute("BEGIN IMMEDIATE")
             task = get_task(conn, record_id=target_record_id, user_id=user_id)
             if not task:
                 raise LookupError("task not found")
@@ -217,11 +209,6 @@ class Pipeline:
                 parse_status="parsed",
             )
             if duplicate:
-                if (
-                    event["event_type"] != "correction"
-                    or event["target_record_id"] != target_record_id
-                ):
-                    raise ValueError("消息编号已用于其他操作或事项")
                 existing = get_event(
                     conn, event_id=event["event_id"], user_id=user_id
                 )
@@ -238,12 +225,6 @@ class Pipeline:
                 user_id=user_id,
                 changes=changes,
             )
-            after = {
-                key: value
-                for key, value in updated.items()
-                if key != "updated_at" and value != task[key]
-            }
-            before = {key: task[key] for key in after}
             payload = _envelope(
                 request_id,
                 {
@@ -260,9 +241,6 @@ class Pipeline:
                 conn,
                 event_id=event["event_id"],
                 parse_status="parsed",
-                parse_result_json=json.dumps(
-                    {"before": before, "after": after}, ensure_ascii=False
-                ),
                 response_payload_json=json.dumps(payload, ensure_ascii=False),
             )
             return payload
@@ -270,13 +248,6 @@ class Pipeline:
     def tasks(self, *, user_id: str, date: str | None = None) -> list[dict]:
         with self.db.session() as conn:
             return list_tasks(conn, user_id=user_id, date=date)
-
-    def task_details(
-        self, *, user_id: str, record_id: str | None, project_id: str | None, date: str | None,
-    ) -> dict:
-        with self.db.session() as conn:
-            conn.execute("BEGIN")
-            return task_details(conn, user_id=user_id, record_id=record_id, project_id=project_id, day=date)
 
     def failed_events(self, *, user_id: str) -> list[dict]:
         with self.db.session() as conn:

@@ -33,6 +33,26 @@ def insert_tasks(
     source_event_id: str,
     records: list[dict],
 ) -> list[dict]:
+    if not records:
+        return []
+    if not conn.in_transaction:
+        conn.execute("BEGIN IMMEDIATE")
+    conn.execute("SAVEPOINT task_batch")
+    try:
+        created = _insert_task_rows(conn, user_id=user_id, source_event_id=source_event_id, records=records)
+    except Exception:
+        # 即使调用者捕获异常并继续事务，失败批次也不能留下部分事项。
+        if conn.in_transaction:
+            conn.execute("ROLLBACK TO SAVEPOINT task_batch")
+            conn.execute("RELEASE SAVEPOINT task_batch")
+        raise
+    conn.execute("RELEASE SAVEPOINT task_batch")
+    return created
+
+
+def _insert_task_rows(
+    conn: sqlite3.Connection, *, user_id: str, source_event_id: str, records: list[dict],
+) -> list[dict]:
     created: list[dict] = []
     now = utc_now()
     prepared = prepare_batch(records, now)
@@ -171,8 +191,11 @@ def task_details(
         result["history"] = []
         for row in history:
             item = dict(row)
-            snapshot = item.pop("parse_result_json")
-            item["changes"] = json.loads(snapshot) if snapshot else None
+            snapshot = json.loads(item.pop("parse_result_json") or "null")
+            item["changes"] = (
+                {key: snapshot[key] for key in ("before", "after") if key in snapshot}
+                if isinstance(snapshot, dict) else None
+            )
             result["history"].append(item)
     return result
 

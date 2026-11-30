@@ -19,20 +19,6 @@ Open <http://127.0.0.1:18765>. `--demo` resets the local database so stale
 schema and old records cannot affect a demo run. The HTTP server keeps its
 database by default; pass `--reset-db` only when an explicit reset is intended.
 
-To exercise task management in mock mode, submit `待办：准备开题材料` or
-`补记昨天的进展：开题材料已完成初稿` through the current input page.
-`POST /api/v1/corrections` updates the existing record using its `record_id`
-as `target_record_id`, for example `changes: {"status": "done"}` for a task or
-`changes: {"due_at": null}` to clear an unconfirmed deadline. Reuse the same
-`source_message_id` when retrying the same correction. The correction's event
-stores the changed fields before and after the update and points to the source
-utterance. Dates are grouped by Asia/Shanghai; event timestamps use UTC.
-
-Use the [task-management integration examples](../contracts/task-management.md)
-for project trees, dependencies, handoff, rework, and history. The demo page still
-uses the basic daily list. Project details and the correction history are available
-from the existing task API using the optional `project_id` or `record_id` selector.
-
 ## Local WeChat mock
 
 Set a local-only random verification token before starting the service:

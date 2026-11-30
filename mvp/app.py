@@ -110,21 +110,7 @@ class Handler(BaseHTTPRequestHandler):
             return
         if parsed.path in {"/api/v1/tasks", "/api/today"}:
             date = (query.get("date") or [None])[0]
-            project_id = (query.get("project_id") or [None])[0]
-            record_id = (query.get("record_id") or [None])[0]
-            try:
-                if parsed.path == "/api/v1/tasks" and (project_id or record_id):
-                    data = self.pipeline.task_details(
-                        user_id=user_id, project_id=project_id, record_id=record_id, date=date,
-                    )
-                else:
-                    data = {"tasks": self.pipeline.tasks(user_id=user_id, date=date)}
-            except ValueError as exc:
-                self._json(400, {"code": "VALIDATION_ERROR", "message": str(exc)})
-                return
-            except LookupError as exc:
-                self._json(404, {"code": "NOT_FOUND", "message": str(exc)})
-                return
+            tasks = self.pipeline.tasks(user_id=user_id, date=date)
             self._json(
                 200,
                 {
@@ -134,7 +120,7 @@ class Handler(BaseHTTPRequestHandler):
                     "timestamp": __import__("datetime").datetime.now(
                         __import__("datetime").timezone.utc
                     ).isoformat(),
-                    "data": data,
+                    "data": {"tasks": tasks},
                 },
             )
             return
@@ -203,7 +189,7 @@ class Handler(BaseHTTPRequestHandler):
                     ),
                     target_record_id=str(body["target_record_id"]),
                     content=str(body.get("content") or "用户纠正"),
-                    changes=body["changes"],
+                    changes=body.get("changes") or {},
                     request_id=body.get("request_id"),
                 )
                 self._json(200, payload)
@@ -235,7 +221,7 @@ class Handler(BaseHTTPRequestHandler):
                 source_message_id=str(body.get("source_message_id") or uuid4()),
                 target_record_id=match.group(1),
                 content=str(body.get("content") or "用户撤销"),
-                changes=body.get("changes", {"status": "revoked"}),
+                changes=body.get("changes") or {"status": "revoked"},
             )
             self._json(200, payload)
         except Exception as exc:

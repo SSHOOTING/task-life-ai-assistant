@@ -58,34 +58,15 @@ paths:
           schema:
             type: string
             format: date
-        - name: project_id
-          in: query
-          schema:
-            type: string
-          description: 读取项目根和后代事项，含外部执行的事项
-        - name: record_id
-          in: query
-          schema:
-            type: string
-          description: 读取单条事项及纠正历史，不能同时指定 project_id 或 date
       responses:
         "200":
-          description: Task list or task details. See task-management.md for additive fields.
-        "400":
-          description: Incompatible task selectors or invalid project date
-        "404":
-          description: Matter not found or not owned by this user
+          description: Task list
   /api/v1/corrections:
     post:
       summary: Correct or revoke one task
-      description: changes.payload accepts partial task metadata updates as defined in task-management.md.
       responses:
         "200":
           description: Correction result
-        "400":
-          description: Invalid task fields or relationships
-        "404":
-          description: Matter not found or not owned by this user
   /api/v1/events/{event_id}:
     get:
       summary: Read one source event and its derived records
@@ -221,7 +202,6 @@ components:
                 type: string
               payload:
                 type: object
-                description: Optional task metadata and intra-turn references defined in task-management.md
         clarification:
           type: [string, "null"]
 

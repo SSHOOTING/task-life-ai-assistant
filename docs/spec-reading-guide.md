@@ -39,7 +39,7 @@ The target architecture separates A, B, and C responsibilities. The current repo
 ## Current evidence
 
 - MVP tests: `18` passing with `LLM_MODE=mock`.
-- Acceptance suite: see the [case matrix](acceptance-cases.md) for the original demo, task-management HTTP results, and remaining skips.
+- Acceptance suite: TC-001 passing; TC-002 to TC-014 have explicit skip reasons.
 - Blue PC: deployed at `C:\GoalOfOurs`, healthy on port `18765`, Tailnet forwarded on `18766`.
 - GitHub Actions: workflow definitions exist but have not run yet.
 
