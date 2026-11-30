@@ -24,24 +24,15 @@ def append_event(
     parse_status: str = "received",
     commit: bool = False,
 ) -> tuple[dict, bool]:
-    existing = conn.execute(
-        """
-        SELECT * FROM raw_events
-        WHERE user_id = ? AND source = ? AND source_message_id = ?
-        """,
-        (user_id, source, source_message_id),
-    ).fetchone()
-    if existing:
-        return dict(existing), True
-
     event_id = str(uuid4())
     now = utc_now()
-    conn.execute(
+    inserted = conn.execute(
         """
         INSERT INTO raw_events
             (event_id, user_id, source, source_message_id, event_type, content,
              related_event_id, target_record_id, parse_status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, source, source_message_id) DO NOTHING
         """,
         (
             event_id,
@@ -56,13 +47,17 @@ def append_event(
             now,
             now,
         ),
-    )
-    if commit:
+    ).rowcount == 1
+    if commit and inserted:
         conn.commit()
     row = conn.execute(
-        "SELECT * FROM raw_events WHERE event_id = ?", (event_id,)
+        """
+        SELECT * FROM raw_events
+        WHERE user_id = ? AND source = ? AND source_message_id = ?
+        """,
+        (user_id, source, source_message_id),
     ).fetchone()
-    return dict(row), False
+    return dict(row), not inserted
 
 
 def update_event(
