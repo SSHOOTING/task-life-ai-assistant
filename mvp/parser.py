@@ -22,7 +22,48 @@ class Parser(Protocol):
 class MockParser:
     """Deterministic local equivalent of the C parser output contract."""
 
+    def __init__(self, *, expanded: bool = False):
+        self.expanded = expanded
+
     def parse(self, content: str, session_id: str | None = None) -> dict:
+        if not self.expanded:
+            return self._parse_tasks(content)
+
+        records, diary = [], []
+        clarification = None
+        for part in re.split(r"[；;\n]", content):
+            part = part.strip()
+            if not part:
+                continue
+            note = re.fullmatch(r"(?:日记|随手记)[：:]\s*(.+)", part)
+            if note:
+                diary.append({"content": note[1], "occurred_on": None})
+                continue
+            targeted = re.fullmatch(r"(昨天|前天|今天)?(进展|打卡)【([^】]+)】[：:]\s*(.+)", part)
+            if targeted:
+                day, action, title, details = targeted.groups()
+                offset = {"今天": 0, "昨天": -1, "前天": -2}
+                checkin = action == "打卡"
+                records.append({"kind": "daily_task" if checkin else "task_progress",
+                                "title": title, "content": details,
+                                "status": "done" if checkin else "active",
+                                "occurred_on": (business_today() + timedelta(days=offset[day])).isoformat() if day else None,
+                                "confidence": 1.0, "evidence": part,
+                                "payload": {"habit_name": title, "amount": details} if checkin else {}})
+                continue
+            result = self._parse_tasks(part)
+            records.extend(result["records"])
+            clarification = clarification or result["clarification"]
+            feeling = "跟朋友聊完没那么焦虑了"
+            if feeling in part:
+                diary.append({"content": feeling, "occurred_on": None})
+        if not records and not diary and not clarification:
+            clarification = "需要确认要记录的内容。"
+        if diary and not records:
+            clarification = None
+        return {"records": records, "clarification": clarification, "diary_fragments": diary}
+
+    def _parse_tasks(self, content: str) -> dict:
         today = business_today()
         offset = {"前天": -2, "昨天": -1, "今天": 0}
         explicit = re.fullmatch(
@@ -77,11 +118,12 @@ class MockParser:
 
 
 class OpenCodeGoParser:
-    def __init__(self, client: OpenCodeGoClient | None = None):
+    def __init__(self, client: OpenCodeGoClient | None = None, *, expanded: bool = False):
         self.client = client or build_client_or_none()
         if self.client is None:
             raise RuntimeError("OpenCode Go parser requires OPENCODE_API_KEY")
         self.version = f"{self.client.primary_model}:spec-v1.0"
+        self.expanded = expanded
 
     def parse(self, content: str, session_id: str | None = None) -> dict:
         today = business_today().isoformat()
@@ -166,6 +208,16 @@ records 中每条只能包含以下字段：
   "clarification": null
 }}
 """.strip()
+        if self.expanded:
+            prompt += """
+
+# 本次启用事项扩展解析
+- 顶层再允许 diary_fragments 数组，每条只含 content（原话连续片段）与 occurred_on（日期未知用 null）。
+- 生活感受和生活经历放到 diary_fragments，保留原话。不生成情绪标签、日记摘要、任务或虚构关联。
+- 进展的 title 只给原话中的明确事项名称，目标范围无法确定时留下 clarification。禁止推测已有事项 ID。
+- 打卡使用 daily_task。仅在用户明确指定长期习惯时填写 payload.habit_name，并提供包含该习惯名的 evidence。原话明确说出实际量时填写 payload.amount。
+- 事项、打卡与日记片段可以同源。只输出真实片段，提醒、旧事项修改和习惯定义由后续明确确认调用执行。
+"""
         failures: list[str] = []
         for model in self.client.models:
             try:
@@ -192,24 +244,37 @@ records 中每条只能包含以下字段：
                         f"content={text[:300]!r})"
                     )
                 result = json.loads(match.group(0))
-                return validate_parse_result(result)
+                return validate_parse_result(result, expanded=self.expanded,
+                                             source_content=content if self.expanded else None)
             except Exception as exc:
                 failures.append(str(exc))
         raise RuntimeError("OpenCode Go parse failed: " + " | ".join(failures))
 
 
-def validate_parse_result(result: dict) -> dict:
+def validate_parse_result(result: dict, *, expanded: bool = False, source_content: str | None = None) -> dict:
     if not isinstance(result, dict):
         raise ValueError("parse result must be an object")
-    if set(result) != {"records", "clarification"}:
-        raise ValueError("parse result must contain exactly records and clarification")
+    required = {"records", "clarification"}
+    allowed = required | {"diary_fragments"} if expanded else required
+    if not required <= set(result) <= allowed:
+        raise ValueError("parse result contains unsupported fields")
     records = result["records"]
     clarification = result["clarification"]
     if not isinstance(records, list):
         raise ValueError("records must be a list")
     if clarification is not None and not isinstance(clarification, str):
         raise ValueError("clarification must be null or a string")
-    if not records and (clarification is None or not clarification.strip()):
+    diary = result.get("diary_fragments", [])
+    if not isinstance(diary, list):
+        raise ValueError("diary_fragments 必须为数组")
+    for piece in diary:
+        if not isinstance(piece, dict) or not piece.keys() <= {"content", "occurred_on"}:
+            raise ValueError("日记片段字段无效")
+        snippet = piece.get("content")
+        if not isinstance(snippet, str) or not snippet.strip() or (source_content is not None and snippet not in source_content):
+            raise ValueError("日记片段须来自用户原话")
+        validate_task_date(piece.get("occurred_on"))
+    if not records and not diary and (clarification is None or not clarification.strip()):
         raise ValueError("解析结果没有事项或澄清内容")
     allowed_record_keys = {
         "kind",
@@ -236,6 +301,8 @@ def validate_parse_result(result: dict) -> dict:
         evidence = item.get("evidence")
         if not isinstance(evidence, str) or not evidence.strip():
             raise ValueError("record evidence is required")
+        if source_content is not None and evidence not in source_content:
+            raise ValueError("事项证据须来自用户原话")
         if item.get("title") is not None and not isinstance(item["title"], str):
             raise ValueError("title must be a string or null")
         confidence = item.get("confidence")
@@ -245,12 +312,15 @@ def validate_parse_result(result: dict) -> dict:
         validate_task_timestamp("due_at", item.get("due_at"))
         if not isinstance(item.get("payload", {}), dict):
             raise ValueError("payload must be an object")
-    return {"records": records, "clarification": clarification}
+    parsed = {"records": records, "clarification": clarification}
+    if expanded:
+        parsed["diary_fragments"] = diary
+    return parsed
 
 
-def build_parser() -> Parser:
+def build_parser(*, expanded: bool = False) -> Parser:
     client = build_client_or_none()
     if client is None:
-        return MockParser()
-    return OpenCodeGoParser(client)
+        return MockParser(expanded=expanded)
+    return OpenCodeGoParser(client, expanded=expanded)
 
