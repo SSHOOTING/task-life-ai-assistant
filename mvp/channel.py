@@ -4,6 +4,16 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .task_fields import require_text
+
+
+def validate_message(user_id: str, source: str, source_message_id: str, content: str) -> None:
+    require_text("user_id", user_id)
+    require_text("source_message_id", source_message_id)
+    require_text("content", content)
+    if source not in ("h5", "wechat"):
+        raise ValueError("source 须为 h5 或 wechat")
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(
@@ -24,24 +34,15 @@ def append_event(
     parse_status: str = "received",
     commit: bool = False,
 ) -> tuple[dict, bool]:
-    existing = conn.execute(
-        """
-        SELECT * FROM raw_events
-        WHERE user_id = ? AND source = ? AND source_message_id = ?
-        """,
-        (user_id, source, source_message_id),
-    ).fetchone()
-    if existing:
-        return dict(existing), True
-
     event_id = str(uuid4())
     now = utc_now()
-    conn.execute(
+    inserted = conn.execute(
         """
         INSERT INTO raw_events
             (event_id, user_id, source, source_message_id, event_type, content,
              related_event_id, target_record_id, parse_status, created_at, updated_at)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(user_id, source, source_message_id) DO NOTHING
         """,
         (
             event_id,
@@ -56,13 +57,17 @@ def append_event(
             now,
             now,
         ),
-    )
-    if commit:
+    ).rowcount == 1
+    if commit and inserted:
         conn.commit()
     row = conn.execute(
-        "SELECT * FROM raw_events WHERE event_id = ?", (event_id,)
+        """
+        SELECT * FROM raw_events
+        WHERE user_id = ? AND source = ? AND source_message_id = ?
+        """,
+        (user_id, source, source_message_id),
     ).fetchone()
-    return dict(row), False
+    return dict(row), not inserted
 
 
 def update_event(
