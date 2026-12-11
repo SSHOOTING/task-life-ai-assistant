@@ -36,17 +36,23 @@ class Database:
             conn.executescript(SCHEMA_PATH.read_text(encoding="utf-8"))
 
     def reset(self) -> None:
-        """Clear the demo and recreate the two-table schema."""
+        """Clear the demo and recreate the base schema.
+
+        Optional migrations add auxiliary tables, so reset must discover every
+        application table instead of keeping a hard-coded list that drifts.
+        """
         with self.session() as conn:
             conn.execute("PRAGMA foreign_keys = OFF")
-            for table in (
-                "corrections",
-                "records",
-                "utterances",
-                "tasks",
-                "raw_events",
-            ):
-                conn.execute(f"DROP TABLE IF EXISTS {table}")
+            rows = conn.execute(
+                """
+                SELECT name FROM sqlite_master
+                WHERE type = 'table' AND name NOT LIKE 'sqlite_%'
+                """
+            ).fetchall()
+            for row in rows:
+                name = row["name"].replace('"', '""')
+                conn.execute(f'DROP TABLE IF EXISTS "{name}"')
+            conn.execute("PRAGMA user_version = 0")
             conn.execute("PRAGMA foreign_keys = ON")
         self.init()
 

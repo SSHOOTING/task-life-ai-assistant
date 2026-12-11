@@ -45,7 +45,7 @@ class RoleTwoTest(unittest.TestCase):
         self.service()
         self.assertEqual(service.task_data.event(user_id=USER, event_id=existing["event_id"])["content"], "待办：既有事项")
         with self.db.session() as conn:
-            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 1)
+            self.assertEqual(conn.execute("PRAGMA user_version").fetchone()[0], 2)
             self.assertEqual(conn.execute("PRAGMA foreign_key_check").fetchall(), [])
 
     def test_mixed_input_and_shared_trace_keep_diary_literal(self):

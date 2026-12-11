@@ -43,6 +43,48 @@ paths:
                 $ref: "#/components/schemas/TurnResponse"
         "400":
           description: Invalid request
+  /api/v1/session:
+    get:
+      summary: Read the current browser session
+      responses:
+        "200":
+          description: Current authenticated or local-demo principal
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code, data]
+                properties:
+                  code:
+                    type: string
+                  data:
+                    $ref: "#/components/schemas/SessionInfo"
+        "401":
+          description: Authentication is required
+  /api/v1/session/exchange:
+    post:
+      summary: Exchange a one-time WeChat login token for a browser session
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [token]
+              properties:
+                token:
+                  type: string
+      responses:
+        "200":
+          description: Session created; the raw session token is only in an HttpOnly cookie
+        "400":
+          description: Token is invalid, expired or already used
+  /api/v1/session/logout:
+    post:
+      summary: Revoke the current browser session
+      responses:
+        "200":
+          description: Session revoked
   /api/v1/tasks:
     get:
       summary: Read tasks for one user and optional date
@@ -67,6 +109,25 @@ paths:
       responses:
         "200":
           description: Correction result
+  /api/v1/deliveries:
+    get:
+      summary: Read member-one WeChat delivery attempts for the current user
+      parameters:
+        - name: delivery_id
+          in: query
+          required: false
+          schema:
+            type: string
+        - name: limit
+          in: query
+          required: false
+          schema:
+            type: integer
+            minimum: 1
+            maximum: 1000
+      responses:
+        "200":
+          description: Delivery attempt evidence
   /api/v1/events/{event_id}:
     get:
       summary: Read one source event and its derived records
@@ -106,8 +167,49 @@ paths:
       responses:
         "200":
           description: IngestResult
+  /internal/v1/identities/resolve:
+    post:
+      summary: Resolve a channel identity to an internal user
+      parameters:
+        - name: X-Internal-Token
+          in: header
+          required: true
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [channel, external_id]
+              properties:
+                channel:
+                  type: string
+                  enum: [h5, wechat]
+                external_id:
+                  type: string
+      responses:
+        "200":
+          description: Internal user mapping
+        "401":
+          description: Missing or invalid internal token
 components:
   schemas:
+    SessionInfo:
+      type: object
+      required: [authenticated, user_id, channel]
+      properties:
+        authenticated:
+          type: boolean
+        user_id:
+          type: string
+        channel:
+          type: string
+          enum: [h5, wechat]
+        expires_at:
+          type: [string, "null"]
+          format: date-time
     TurnRequest:
       type: object
       required: [request_id, user_id, source, source_message_id, content]

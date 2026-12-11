@@ -45,27 +45,6 @@ class NextStageAcceptanceSkeletons(unittest.TestCase):
             "事件和本次任务，不能验证 7 天、20/20 上限。"
         )
 
-    def test_tc007_user_isolation(self) -> None:
-        """前置：U-DEMO-001 有数据；操作：用另一 user_id 查询；期望：404 或空且零泄露。"""
-        self.skipTest(
-            "BLOCKER-CONTRACT：任务查询已有用户隔离单测，但缺少事件、纠正和"
-            "HTTP 404/零字段泄露的联合验收。"
-        )
-
-    def test_tc008_internal_authentication(self) -> None:
-        """前置：A/B/C 内部接口；操作：缺失或错误 X-Internal-Token；期望：401 且零写入。"""
-        self.skipTest(
-            "BLOCKER-IMPL：当前 MVP 没有 A/B/C 独立内部服务，也未实现 "
-            "X-Internal-Token 校验，不能伪造鉴权通过。"
-        )
-
-    def test_tc009_invalid_request(self) -> None:
-        """前置：HTTP 接口；操作：缺 source_message_id 或 content；期望：400 且零写入。"""
-        self.skipTest(
-            "BLOCKER-IMPL：当前 /api/v1/turns 会为缺失 source_message_id 自动"
-            "生成 UUID，不符合本 case；content 缺失的 HTTP 验收也尚未纳入。"
-        )
-
     def test_tc010_time_semantics(self) -> None:
         """前置：解析器可识别 Yesterday；操作：补记昨天进展；期望：created_at 与 occurred_on 分离。"""
         self.skipTest(

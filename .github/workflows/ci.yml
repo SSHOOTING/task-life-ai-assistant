@@ -61,3 +61,28 @@ jobs:
           path: dist/
           if-no-files-found: error
           retention-days: 14
+
+  package-smoke-windows:
+    name: Package smoke on Windows
+    needs: test-and-package
+    runs-on: windows-latest
+    timeout-minutes: 15
+
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Download release artifact
+        uses: actions/download-artifact@v4
+        with:
+          name: goal-of-ours-mvp
+          path: dist
+
+      - name: Verify packaged app
+        shell: powershell
+        run: powershell.exe -NoProfile -ExecutionPolicy Bypass -File ci/smoke_deploy_bluepc.ps1
