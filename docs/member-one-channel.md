@@ -135,6 +135,6 @@ python -m unittest mvp.tests.test_identity mvp.tests.test_session_api mvp.tests.
 - MVP 回归：34 项通过。
 - P0 验收：41 项中 4 项通过、10 项 skip、0 项失败。
 - 本地强制登录 E2E：一次性令牌兑换成功；`POST /api/v1/turns` 返回 `recorded`；查询得到 2 条任务；缺少 `source_message_id` 返回 400。
-- 发布包构建：47 个文件，SHA-256 `4a393cae9d0874eae41a33a08cb7bc2718c46e580a61787e3f72168f63261ba8`。
+- 发布包构建：47 个文件，SHA-256 `b85f99b4aeb037a0fc0dac45b492385ef173bf29a386e59eb03f981b4d1d84ed`。
 
 以上只证明本地代码与接口链路，不代表真实公众号、公网 HTTPS 或微信客服消息已通过真机验收。

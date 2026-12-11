@@ -58,6 +58,8 @@ try {
     }
 
     $env:LLM_MODE = "mock"
+    $env:PYTHONIOENCODING = "utf-8"
+    $env:PYTHONUTF8 = "1"
     Push-Location $extractRoot
     try {
         & $python -m compileall -q mvp
