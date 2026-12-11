@@ -4,6 +4,16 @@ import sqlite3
 from datetime import datetime, timezone
 from uuid import uuid4
 
+from .task_fields import require_text
+
+
+def validate_message(user_id: str, source: str, source_message_id: str, content: str) -> None:
+    require_text("user_id", user_id)
+    require_text("source_message_id", source_message_id)
+    require_text("content", content)
+    if source not in ("h5", "wechat"):
+        raise ValueError("source 须为 h5 或 wechat")
+
 
 def utc_now() -> str:
     return datetime.now(timezone.utc).replace(microsecond=0).isoformat().replace(

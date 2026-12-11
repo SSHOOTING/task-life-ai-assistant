@@ -12,6 +12,11 @@ ALLOWED_STATUSES = {
 }
 
 
+def require_text(field: str, value: object) -> None:
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError(f"{field} 须为非空字符串")
+
+
 def business_today() -> date:
     return datetime.now(BUSINESS_TIMEZONE).date()
 
