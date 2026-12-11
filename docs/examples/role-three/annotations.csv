@@ -1,0 +1,2 @@
+case_id,case_version,conversation_id,event_id,requirement_ids,operation_keys,expected,actual,round,comment,error_tags,expression_result,fix_version,function_result,regression_result,review_id,reviewed_at,reviewer,severity,stage,supersedes
+SYN-R3-001,1,SYN-CONVERSATION-001,aed79cbf-d703-4086-a04e-43c81050f48b,"[""R3-DIARY-01"", ""R3-EXPERIENCE-01""]","[""r3:demo-diary"", ""r3:demo-confirm""]",日记保留原话及发生日期；经验仅在确认后收录,合成调用成功，待人工检查,1,仅展示标注格式的合成判断，非正式验收,[],uncertain,,uncertain,not_run,SYN-REVIEW-001,2026-12-01T08:00:00Z,synthetic-reviewer,none,initial,[]
