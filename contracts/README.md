@@ -11,6 +11,9 @@ This directory is the source of truth for interfaces shared by A, B, and C. The 
 | C to database | `raw_events + tasks` schema | Implemented in `mvp/schema.sql` |
 | External H5 | `/api/v1/turns`, `/api/v1/tasks`, `/api/v1/corrections`, `/api/v1/events/{event_id}` | Implemented |
 | External WeChat | `GET/POST /wechat/callback` | Local mock implemented; real signature and customer-service delivery are not connected |
+| Browser session | `GET /api/v1/session`, `POST /api/v1/session/exchange`, `POST /api/v1/session/logout` | Implemented with HttpOnly cookies and one-time tokens |
+| A to C identity | `POST /internal/v1/identities/resolve` with `X-Internal-Token` | Implemented in-process; transport can move to HTTP without changing the payload |
+| Delivery evidence | `GET /api/v1/deliveries` | Implemented; records member-one WeChat send attempts |
 
 ## Change rule
 

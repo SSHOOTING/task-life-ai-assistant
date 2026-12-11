@@ -25,7 +25,7 @@
 1. Python 3.12；
 2. `compileall`；
 3. `LLM_MODE=mock` 下运行 `mvp/tests`；
-4. 运行 `tests/acceptance`，预期 TC-001 通过，下一阶段 case 明确 skip；
+4. 运行 `tests/acceptance`，预期 TC-001、TC-007、TC-008、TC-009 通过，其余 case 明确 skip；
 5. 构建确定性发布 zip；
 6. 重复构建并逐字节比较；
 7. 上传 `goal-of-ours-mvp` artifact。
@@ -110,11 +110,15 @@ python -m unittest discover -s tests/acceptance -v
 python ci/build_release.py --output dist/goal-of-ours-mvp.zip --release-id local
 ```
 
-部署流程的本机隔离冒烟：
+发布包的隔离冒烟：
 
 ```powershell
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ci/smoke_deploy_bluepc.ps1
 ```
+
+脚本会校验 zip 与 SHA-256、必需文件、禁止文件、包内编译，并从发布包运行固定用例 `--demo`。2026-12-11 结果：49 个文件、SHA-256 `31bb9da810259c597c0d4bce7d69788eb10ec5f8fbda89f8b4174b2906ebced3`，校验和与固定用例均通过。
+
+远程蓝 PC 的部署与回滚只能在目标主机和 SSH 网络可用时验证，不能由本机包冒烟替代。
 
 ## 6. 尚未完成
 

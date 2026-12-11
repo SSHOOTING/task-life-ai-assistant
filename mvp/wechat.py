@@ -4,6 +4,7 @@ import hashlib
 import hmac
 import re
 import time
+from concurrent.futures import Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from typing import Protocol
@@ -41,6 +42,24 @@ class PipelineLike(Protocol):
     ) -> dict: ...
 
     def tasks(self, *, user_id: str, date: str | None = None) -> list[dict]: ...
+
+
+class IdentityLike(Protocol):
+    def resolve_or_create(self, *, channel: str, external_id: str) -> dict: ...
+
+    def issue_login_token(
+        self, *, user_id: str, channel: str = "wechat", ttl_seconds: int = 300
+    ) -> dict: ...
+
+
+class SenderLike(Protocol):
+    def send_text(
+        self,
+        *,
+        user_id: str,
+        text: str,
+        delivery_id: str | None = None,
+    ): ...
 
 
 class WeChatMessageError(ValueError):
@@ -199,9 +218,30 @@ def _shanghai_today() -> str:
 class WeChatAdapter:
     """Translate WeChat callbacks into the existing Pipeline contract."""
 
-    def __init__(self, pipeline: PipelineLike, *, token: str):
+    def __init__(
+        self,
+        pipeline: PipelineLike,
+        *,
+        token: str,
+        identity: IdentityLike | None = None,
+        public_base_url: str = "",
+        login_ttl_seconds: int = 300,
+        async_turns: bool = False,
+        sender: SenderLike | None = None,
+        max_workers: int = 1,
+    ):
         self.pipeline = pipeline
         self._token = token
+        self.identity = identity
+        self.public_base_url = public_base_url.rstrip("/")
+        self.login_ttl_seconds = login_ttl_seconds
+        self.sender = sender
+        self._executor = (
+            ThreadPoolExecutor(max_workers=max_workers)
+            if async_turns
+            else None
+        )
+        self._futures: list[Future] = []
 
     @property
     def configured(self) -> bool:
@@ -235,6 +275,13 @@ class WeChatAdapter:
         return self._dispatch(message)
 
     def _dispatch(self, message: WeChatMessage) -> str:
+        try:
+            user_id = self._resolve_user_id(message)
+        except Exception:
+            return self._reply(
+                message,
+                "暂时无法确认你的账号身份，消息未写入。请稍后重新发送。",
+            )
         if message.message_type == "text":
             if not message.content.strip():
                 return self._reply(
@@ -244,6 +291,7 @@ class WeChatAdapter:
             return self._record(
                 message,
                 content=message.content,
+                user_id=user_id,
                 source_message_id=self._source_message_id(
                     message, message.content
                 ),
@@ -259,6 +307,7 @@ class WeChatAdapter:
             return self._record(
                 message,
                 content=message.recognition,
+                user_id=user_id,
                 source_message_id=self._source_message_id(
                     message, message.recognition
                 ),
@@ -272,7 +321,7 @@ class WeChatAdapter:
             today = _shanghai_today()
             try:
                 tasks = self.pipeline.tasks(
-                    user_id=message.from_user_name, date=today
+                    user_id=user_id, date=today
                 )
             except Exception:
                 return self._reply(
@@ -291,12 +340,21 @@ class WeChatAdapter:
         message: WeChatMessage,
         *,
         content: str,
+        user_id: str,
         source_message_id: str,
         prefix: str = "",
     ) -> str:
+        if self._executor is not None and hasattr(self.pipeline, "accept_turn"):
+            return self._record_async(
+                message,
+                content=content,
+                user_id=user_id,
+                source_message_id=source_message_id,
+                prefix=prefix,
+            )
         try:
             payload = self.pipeline.run_turn(
-                user_id=message.from_user_name,
+                user_id=user_id,
                 source="wechat",
                 source_message_id=source_message_id,
                 content=content,
@@ -317,7 +375,90 @@ class WeChatAdapter:
             reply_text += "\n（这条消息此前已处理，未重复记录。）"
         if prefix:
             reply_text = prefix + reply_text
+        login_url = self._login_url(user_id)
+        if login_url:
+            reply_text += f"\n在网页继续查看：{login_url}"
         return self._reply(message, reply_text)
+
+    def _record_async(
+        self,
+        message: WeChatMessage,
+        *,
+        content: str,
+        user_id: str,
+        source_message_id: str,
+        prefix: str = "",
+    ) -> str:
+        accepted = self.pipeline.accept_turn(
+            user_id=user_id,
+            source="wechat",
+            source_message_id=source_message_id,
+            content=content,
+        )
+        if accepted["payload"] is not None:
+            data = accepted["payload"].get("data") or {}
+            reply_text = str(
+                data.get("reply_text")
+                or "消息已收到，但暂时没有可返回的回执。"
+            )
+            if data.get("duplicate"):
+                reply_text += "\n（这条消息此前已收到，未重复记录。）"
+            if prefix:
+                reply_text = prefix + reply_text
+            login_url = self._login_url(user_id)
+            if login_url:
+                reply_text += f"\n在网页继续查看：{login_url}"
+            return self._reply(message, reply_text)
+
+        event_id = str(accepted["event_id"])
+        request_id = str(accepted["request_id"])
+
+        def finish() -> None:
+            try:
+                payload = self.pipeline.process_event(
+                    event_id=event_id,
+                    user_id=user_id,
+                    request_id=request_id,
+                )
+                data = payload.get("data") or {}
+                reply_text = str(
+                    data.get("reply_text")
+                    or "消息已收到，但暂时没有可返回的回执。"
+                )
+            except Exception:
+                reply_text = "原话已保存，但整理失败。可以稍后重试。"
+            login_url = self._login_url(user_id)
+            if login_url:
+                reply_text += f"\n在网页继续查看：{login_url}"
+            if self.sender is not None:
+                try:
+                    self.sender.send_text(
+                        user_id=user_id,
+                        text=reply_text,
+                        delivery_id=event_id,
+                    )
+                except Exception:
+                    pass
+
+        future = self._executor.submit(finish)
+        self._futures = [item for item in self._futures if not item.done()]
+        self._futures.append(future)
+        reply_text = (
+            "已收到，正在整理。处理完后会继续回复。"
+        )
+        login_url = self._login_url(user_id)
+        if login_url:
+            reply_text += f"\n在网页继续查看：{login_url}"
+        if prefix:
+            reply_text = prefix + reply_text
+        return self._reply(message, reply_text)
+
+    def close(self, *, wait_for_tasks: bool = True) -> None:
+        if self._executor is None:
+            return
+        if wait_for_tasks:
+            wait(self._futures, timeout=30)
+        self._executor.shutdown(wait=wait_for_tasks, cancel_futures=False)
 
     def _reply(self, message: WeChatMessage, content: str) -> str:
         return build_text_reply(
@@ -388,10 +529,37 @@ class WeChatAdapter:
                 text.encode("utf-8", errors="replace")
             ).hexdigest()
         )
+        try:
+            user_id = self._resolve_user_id(message)
+        except Exception:
+            return self._reply(
+                message,
+                "微信消息格式异常，且暂时无法确认你的账号身份，原消息未写入。"
+                "请稍后重新发送。",
+            )
         reply = self._record(
             message,
             content=content,
+            user_id=user_id,
             source_message_id=source_message_id,
             prefix="微信消息格式异常，已先按最佳努力保存收到的原文。\n",
         )
         return reply
+
+    def _resolve_user_id(self, message: WeChatMessage) -> str:
+        if self.identity is None:
+            return message.from_user_name
+        resolved = self.identity.resolve_or_create(
+            channel="wechat", external_id=message.from_user_name
+        )
+        return str(resolved["user_id"])
+
+    def _login_url(self, user_id: str) -> str:
+        if self.identity is None or not self.public_base_url:
+            return ""
+        token = self.identity.issue_login_token(
+            user_id=user_id,
+            channel="wechat",
+            ttl_seconds=self.login_ttl_seconds,
+        )["token"]
+        return f"{self.public_base_url}/login?token={token}"

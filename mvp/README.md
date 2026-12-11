@@ -19,6 +19,11 @@ Open <http://127.0.0.1:18765>. `--demo` resets the local database so stale
 schema and old records cannot affect a demo run. The HTTP server keeps its
 database by default; pass `--reset-db` only when an explicit reset is intended.
 
+`/` serves the “小日子” five-panel H5 prototype. Its task list and chat form
+are bridged to the local backend; the remaining prototype sections still use
+browser-local example data. `/connected` keeps the simpler end-to-end API page
+for debugging.
+
 ## Local WeChat mock
 
 Set a local-only random verification token before starting the service:
@@ -34,6 +39,20 @@ voice `Recognition`, and the `TODAY` menu event, then maps `FromUserName` and
 existing pipeline and idempotency behavior. See
 [`../docs/wechat-integration.md`](../docs/wechat-integration.md) for local requests, real
 account prerequisites, secret handling, and platform risks.
+
+## Browser session and WeChat identity
+
+When `PUBLIC_BASE_URL` is configured, successful WeChat replies include a
+one-time `/login?token=...` link. The token is exchanged for an HttpOnly browser
+session by `POST /api/v1/session/exchange`. OpenID values are mapped to stable
+internal user IDs; the OpenID is not used as the task owner.
+
+Set `AUTH_REQUIRED=1` on a deployed instance to reject anonymous task queries.
+Local demo mode leaves it off so the fixed case can still run without a public
+account.
+
+Detailed member-one operations, send evidence and real-account prerequisites
+are in [`../docs/member-one-channel.md`](../docs/member-one-channel.md).
 
 ## LLM configuration
 

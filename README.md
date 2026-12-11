@@ -31,12 +31,12 @@ Expected result: one raw event and two task records. The life reflection remains
 
 | Area | Status |
 |---|---|
-| H5 and local HTTP MVP | Runnable in one process on port `18765` |
+| H5 and local HTTP MVP | Five-panel “小日子” H5 with backend-connected tasks/chat; runnable in one process on port `18765` |
 | Data model | `raw_events + tasks`; corrections are append-only raw events |
-| Baseline tests | 18 tests pass with `LLM_MODE=mock` |
+| Baseline tests | 34 tests pass with `LLM_MODE=mock` |
 | WeChat callback | Local mock only; no real account, public HTTPS callback, or customer-service delivery |
 | LLM | OpenCode-compatible parser plus coach; Mock mode is the deterministic default |
-| Acceptance cases | TC-001 passes; TC-002 to TC-014 retain explicit skip reasons |
+| Acceptance cases | TC-001, TC-007, TC-008 and TC-009 pass; the other 10 retain explicit skip reasons |
 | Deployment | Blue PC scripts and GitHub Actions workflow are present; host details and credentials stay outside Git |
 | A/B/C service split | Logical responsibility split only; current runtime is one process |
 
@@ -50,6 +50,7 @@ Expected result: one raw event and two task records. The life reflection remains
 6. [Acceptance cases and data-state baseline](docs/acceptance-cases.md)
 7. [Lead confirmation checklist](docs/open-questions.md)
 8. [CI/CD guide](docs/ci-cd.md)
+9. [Member-one channel runbook](docs/member-one-channel.md)
 
 ## Repository map
 
@@ -88,8 +89,8 @@ python -m unittest discover -s tests/acceptance -v
 
 Expected:
 
-- MVP tests: 18 passing.
-- Acceptance suite: 1 passing and 13 explicitly skipped until the lead clarifies scope and the remaining interfaces exist.
+- MVP tests: 34 passing.
+- Acceptance suite: 4 passing and 10 explicitly skipped until the lead clarifies scope and the remaining interfaces exist.
 
 ## Deployment
 

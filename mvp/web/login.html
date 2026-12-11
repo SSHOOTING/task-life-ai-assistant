@@ -1,0 +1,50 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>登录任务生活助手</title>
+<style>
+  body { font-family: system-ui, sans-serif; max-width: 520px; margin: 48px auto; padding: 0 18px; color: #202124; }
+  .card { border: 1px solid #ddd; border-radius: 12px; padding: 20px; }
+  .muted { color: #666; }
+  button { padding: 10px 16px; font-size: 16px; cursor: pointer; }
+</style>
+<div class="card">
+  <h1>正在登录</h1>
+  <p id="status" class="muted">正在验证一次性登录令牌…</p>
+  <button id="retry" hidden>重新尝试</button>
+</div>
+<script>
+const statusNode = document.getElementById("status");
+const retryButton = document.getElementById("retry");
+const token = new URLSearchParams(location.search).get("token");
+
+async function exchange() {
+  if (!token) {
+    statusNode.textContent = "登录链接缺少一次性令牌。请从公众号重新进入。";
+    return;
+  }
+  retryButton.hidden = true;
+  statusNode.textContent = "正在验证一次性登录令牌…";
+  try {
+    const response = await fetch("/api/v1/session/exchange", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({token})
+    });
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.message || "登录失败");
+    }
+    history.replaceState(null, "", "/");
+    location.replace("/");
+  } catch (error) {
+    statusNode.textContent = "登录失败：" + error.message + "。链接可能已过期或已使用。";
+    retryButton.hidden = false;
+  }
+}
+
+retryButton.onclick = exchange;
+exchange();
+</script>
+</html>
