@@ -116,7 +116,7 @@ python ci/build_release.py --output dist/goal-of-ours-mvp.zip --release-id local
 powershell.exe -NoProfile -ExecutionPolicy Bypass -File ci/smoke_deploy_bluepc.ps1
 ```
 
-脚本会校验 zip 与 SHA-256、必需文件、禁止文件、包内编译，并从发布包运行固定用例 `--demo`。2026-12-11 结果：47 个文件、SHA-256 `b85f99b4aeb037a0fc0dac45b492385ef173bf29a386e59eb03f981b4d1d84ed`，校验和与固定用例均通过。
+脚本会校验 zip 与 SHA-256、必需文件、禁止文件、包内编译，并从发布包运行固定用例 `--demo`。2026-12-11 结果：49 个文件、SHA-256 `31bb9da810259c597c0d4bce7d69788eb10ec5f8fbda89f8b4174b2906ebced3`，校验和与固定用例均通过。
 
 远程蓝 PC 的部署与回滚只能在目标主机和 SSH 网络可用时验证，不能由本机包冒烟替代。
 

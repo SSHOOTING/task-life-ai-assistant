@@ -161,10 +161,15 @@ class Handler(BaseHTTPRequestHandler):
         supplied = self.headers.get("X-Internal-Token", "")
         return hmac.compare_digest(expected, supplied)
 
-    def _serve_web(self, name: str) -> None:
+    def _serve_web(
+        self,
+        name: str,
+        *,
+        content_type: str = "text/html; charset=utf-8",
+    ) -> None:
         body = (WEB_ROOT / name).read_bytes()
         self.send_response(200)
-        self.send_header("Content-Type", "text/html; charset=utf-8")
+        self.send_header("Content-Type", content_type)
         self.send_header("Content-Length", str(len(body)))
         self.end_headers()
         self.wfile.write(body)
@@ -186,6 +191,15 @@ class Handler(BaseHTTPRequestHandler):
 
         if parsed.path == "/":
             self._serve_web("index.html")
+            return
+        if parsed.path == "/connected":
+            self._serve_web("connected.html")
+            return
+        if parsed.path == "/assets/backend-bridge.js":
+            self._serve_web(
+                "backend-bridge.js",
+                content_type="application/javascript; charset=utf-8",
+            )
             return
         if parsed.path == "/login":
             self._serve_web("login.html")

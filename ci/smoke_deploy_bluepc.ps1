@@ -37,6 +37,8 @@ try {
         "mvp\identity.py",
         "mvp\wechat_sender.py",
         "mvp\web\index.html",
+        "mvp\web\connected.html",
+        "mvp\web\backend-bridge.js",
         "mvp\web\login.html",
         "mvp\migrations\002_channel_identity_delivery.sql"
     )

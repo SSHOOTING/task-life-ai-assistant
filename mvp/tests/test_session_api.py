@@ -155,6 +155,23 @@ class SessionApiTest(unittest.TestCase):
         self.assertIn("text/html", headers["Content-Type"])
         self.assertIn("一次性登录令牌", payload.decode("utf-8"))
 
+    def test_product_page_and_backend_bridge_are_served(self) -> None:
+        status, _, payload = self._request("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn("小日子 · 任务与生活", payload.decode("utf-8"))
+        self.assertIn("/assets/backend-bridge.js", payload.decode("utf-8"))
+
+        status, headers, payload = self._request(
+            "GET", "/assets/backend-bridge.js"
+        )
+        self.assertEqual(status, 200)
+        self.assertIn("application/javascript", headers["Content-Type"])
+        self.assertIn("loadBackendTasks", payload.decode("utf-8"))
+
+        status, _, payload = self._request("GET", "/connected")
+        self.assertEqual(status, 200)
+        self.assertIn("任务生活助手", payload.decode("utf-8"))
+
     def test_delivery_attempt_evidence_is_session_scoped(self) -> None:
         cookie, user_id = self._login()
         self.audit.record_attempt(

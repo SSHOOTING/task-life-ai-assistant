@@ -19,6 +19,11 @@ Open <http://127.0.0.1:18765>. `--demo` resets the local database so stale
 schema and old records cannot affect a demo run. The HTTP server keeps its
 database by default; pass `--reset-db` only when an explicit reset is intended.
 
+`/` serves the “小日子” five-panel H5 prototype. Its task list and chat form
+are bridged to the local backend; the remaining prototype sections still use
+browser-local example data. `/connected` keeps the simpler end-to-end API page
+for debugging.
+
 ## Local WeChat mock
 
 Set a local-only random verification token before starting the service:

@@ -31,7 +31,7 @@ Expected result: one raw event and two task records. The life reflection remains
 
 | Area | Status |
 |---|---|
-| H5 and local HTTP MVP | Runnable in one process on port `18765` |
+| H5 and local HTTP MVP | Five-panel “小日子” H5 with backend-connected tasks/chat; runnable in one process on port `18765` |
 | Data model | `raw_events + tasks`; corrections are append-only raw events |
 | Baseline tests | 34 tests pass with `LLM_MODE=mock` |
 | WeChat callback | Local mock only; no real account, public HTTPS callback, or customer-service delivery |

@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>任务生活助手</title>
+<style>
+  :root { color-scheme: light; }
+  body { font-family: system-ui, sans-serif; max-width: 860px; margin: 32px auto; padding: 0 16px; color: #202124; }
+  .topbar { display: flex; gap: 12px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+  textarea { width: 100%; min-height: 120px; box-sizing: border-box; padding: 12px; font-size: 16px; }
+  button { margin: 8px 8px 8px 0; padding: 9px 15px; cursor: pointer; }
+  button:disabled { cursor: wait; opacity: .6; }
+  .card { border: 1px solid #ddd; border-radius: 10px; padding: 12px 14px; margin: 10px 0; }
+  .kind { display: inline-block; font-size: 12px; background: #eef2ff; color: #364fc7; padding: 2px 8px; border-radius: 999px; }
+  .muted { color: #666; font-size: 14px; }
+  .error { color: #a61b1b; }
+  .notice { background: #f4f7ff; border: 1px solid #dbe4ff; border-radius: 10px; padding: 10px 12px; }
+  pre { white-space: pre-wrap; word-break: break-word; background: #f7f7f7; padding: 12px; border-radius: 8px; }
+</style>
+<div class="topbar">
+  <div>
+    <h1>任务生活助手</h1>
+    <p id="session" class="muted">正在确认登录状态…</p>
+  </div>
+  <button id="logout" hidden>退出登录</button>
+</div>
+<p class="notice">固定示例：今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。</p>
+<textarea id="input" placeholder="写下一句话…">今天背完单词了，论文开头也改了，跟朋友聊完没那么焦虑了。</textarea>
+<div>
+  <button id="send">发送</button>
+  <button id="refresh">刷新</button>
+</div>
+<pre id="receipt">等待输入…</pre>
+<h2>今日任务</h2>
+<div id="tasks"></div>
+<h2>未解析原话</h2>
+<div id="failed"></div>
+<script>
+const kindLabels = {task: "任务", daily_task: "每日任务", task_progress: "任务进展"};
+const draftKey = "goal-of-ours:draft";
+const input = document.getElementById("input");
+const sendButton = document.getElementById("send");
+const refreshButton = document.getElementById("refresh");
+const logoutButton = document.getElementById("logout");
+
+function today() {
+  return new Date().toLocaleDateString("sv-SE");
+}
+
+function setReceipt(text, isError = false) {
+  const receipt = document.getElementById("receipt");
+  receipt.textContent = text;
+  receipt.classList.toggle("error", isError);
+}
+
+async function requestJson(url, options = {}) {
+  const response = await fetch(url, options);
+  let body;
+  try {
+    body = await response.json();
+  } catch {
+    body = {message: `HTTP ${response.status}`};
+  }
+  if (!response.ok) {
+    throw new Error(body.message || body.code || `HTTP ${response.status}`);
+  }
+  return body;
+}
+
+async function loadSession() {
+  try {
+    const body = await requestJson("/api/v1/session");
+    const data = body.data;
+    document.getElementById("session").textContent = data.authenticated
+      ? `已登录：${data.channel} · ${data.user_id}`
+      : "本地演示模式（未登录公众号）";
+    logoutButton.hidden = !data.authenticated;
+    return data;
+  } catch (error) {
+    document.getElementById("session").textContent = "登录状态读取失败";
+    logoutButton.hidden = true;
+    throw error;
+  }
+}
+
+async function sendTurn() {
+  const content = input.value.trim();
+  if (!content) {
+    setReceipt("请输入要记录的内容。", true);
+    return;
+  }
+  sendButton.disabled = true;
+  setReceipt("处理中…");
+  try {
+    const response = await requestJson("/api/v1/turns", {
+      method: "POST",
+      headers: {"Content-Type": "application/json"},
+      body: JSON.stringify({
+        source: "h5",
+        source_message_id: crypto.randomUUID(),
+        content
+      })
+    });
+    setReceipt(JSON.stringify(response, null, 2));
+    localStorage.removeItem(draftKey);
+    await refreshAll();
+  } catch (error) {
+    setReceipt("请求失败：" + error.message + "。草稿已保留，可以重试。", true);
+  } finally {
+    sendButton.disabled = false;
+  }
+}
+
+async function refreshAll() {
+  refreshButton.disabled = true;
+  try {
+    const [taskBody, failedBody] = await Promise.all([
+      requestJson(`/api/v1/tasks?date=${today()}`),
+      requestJson("/api/v1/events?parse_status=failed")
+    ]);
+    renderTasks(taskBody.data.tasks || []);
+    renderFailed(failedBody.data.events || []);
+  } catch (error) {
+    setReceipt("刷新失败：" + error.message, true);
+  } finally {
+    refreshButton.disabled = false;
+  }
+}
+
+function renderTasks(tasks) {
+  const root = document.getElementById("tasks");
+  root.innerHTML = "";
+  if (!tasks.length) {
+    root.innerHTML = '<p class="muted">今天还没有记录。</p>';
+    return;
+  }
+  for (const task of tasks) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<span class="kind">${escapeHtml(kindLabels[task.kind] || task.kind)}</span>
+      <strong>${escapeHtml(task.title || task.content)}</strong>
+      <div class="muted">${escapeHtml(task.status)} · ${escapeHtml(task.occurred_on || "")}</div>
+      <p>${escapeHtml(task.content)}</p>`;
+    if (task.status !== "revoked") {
+      const button = document.createElement("button");
+      button.textContent = "撤销";
+      button.onclick = async () => {
+        button.disabled = true;
+        try {
+          await requestJson("/api/v1/corrections", {
+            method: "POST",
+            headers: {"Content-Type": "application/json"},
+            body: JSON.stringify({
+              source: "h5",
+              source_message_id: crypto.randomUUID(),
+              target_record_id: task.record_id,
+              content: "撤销这条记录",
+              changes: {status: "revoked", revoked_at: new Date().toISOString()}
+            })
+          });
+          await refreshAll();
+        } catch (error) {
+          setReceipt("撤销失败：" + error.message, true);
+          button.disabled = false;
+        }
+      };
+      card.appendChild(button);
+    }
+    root.appendChild(card);
+  }
+}
+
+function renderFailed(events) {
+  const root = document.getElementById("failed");
+  root.innerHTML = "";
+  if (!events.length) {
+    root.innerHTML = '<p class="muted">没有待处理原话。</p>';
+    return;
+  }
+  for (const event of events) {
+    const card = document.createElement("div");
+    card.className = "card";
+    card.innerHTML = `<span class="kind">待处理</span>
+      <div class="muted">${escapeHtml(event.created_at)}</div>
+      <p>${escapeHtml(event.content)}</p>
+      <pre>${escapeHtml(event.parse_result_json || event.response_payload_json || "")}</pre>`;
+    root.appendChild(card);
+  }
+}
+
+function escapeHtml(value) {
+  return String(value ?? "").replace(/[&<>"']/g, ch => ({
+    "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;"
+  }[ch]));
+}
+
+input.value = localStorage.getItem(draftKey) || input.value;
+input.addEventListener("input", () => localStorage.setItem(draftKey, input.value));
+sendButton.onclick = sendTurn;
+refreshButton.onclick = refreshAll;
+logoutButton.onclick = async () => {
+  try {
+    await requestJson("/api/v1/session/logout", {method: "POST"});
+  } finally {
+    await loadSession().catch(() => {});
+    await refreshAll();
+  }
+};
+
+loadSession().then(refreshAll).catch(error => {
+  setReceipt("页面初始化失败：" + error.message, true);
+});
+</script>
+</html>
